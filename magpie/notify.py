@@ -35,6 +35,10 @@ class ImportWatcher:
         }
         self._save()
 
+    def remove(self, album_id: int, chat_id: int) -> None:
+        if self._watches.pop(f"{album_id}:{chat_id}", None) is not None:
+            self._save()
+
     def _save(self) -> None:
         try:
             save_json(WATCHES_FILE, self._watches)

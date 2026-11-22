@@ -4,7 +4,8 @@ MESSAGES: dict[str, dict[str, str]] = {
     "en": {
         "start": (
             "🎵 Send me a YouTube / Shazam / Spotify / Deezer / Apple Music / "
-            "Bandcamp link or type «Artist - Title»:\n"
+            "Bandcamp link or just type what you remember («Artist - Title», a title, "
+            "even with the words out of order):\n"
             "I'll find the album and search it with your Lidarr indexers.\n"
             "Album and artist links work too.\n\n"
             "/add <link or text> search from a group\n"
@@ -62,6 +63,13 @@ MESSAGES: dict[str, dict[str, str]] = {
         "album_exists": "🔎 «{title}» already in the library: search started on your indexers.",
         "album_complete": "✅ «{title}» is already in the library with every track, nothing to do.",
         "will_notify": "🔔 I'll post here when it has been imported.",
+        "undo_button": "↩️ Undo",
+        "undoing": "⏳ Removing «{title}» from Lidarr…",
+        "undone": "↩️ «{title}» removed from Lidarr.",
+        "undone_artist": "↩️ «{title}» removed from Lidarr, together with the artist it had brought in.",
+        "searching_slow": "🔍 Still searching… MusicBrainz is slow right now.",
+        "lidarr_metadata_down": ("⚠️ Lidarr's metadata server isn't answering ({error}).\n"
+                                 "It's usually temporary: tap the album again in a minute."),
         "lidarr_error": "⚠️ Lidarr error: {error}",
         "unexpected_error": "⚠️ Unexpected error, check the bot logs.",
         "queue_empty": "📭 Lidarr's download queue is empty.",
@@ -78,7 +86,8 @@ MESSAGES: dict[str, dict[str, str]] = {
     "it": {
         "start": (
             "🎵 Mandami un link YouTube / Shazam / Spotify / Deezer / Apple Music / "
-            "Bandcamp o scrivi «Artista - Titolo»:\n"
+            "Bandcamp o scrivi quello che ricordi («Artista - Titolo», solo il titolo, "
+            "anche con le parole in disordine):\n"
             "trovo l'album e lo cerco con gli indexer di Lidarr.\n"
             "Funzionano anche i link ad album e artisti.\n\n"
             "/add <link o testo> cerca da un gruppo\n"
@@ -136,6 +145,13 @@ MESSAGES: dict[str, dict[str, str]] = {
         "album_exists": "🔎 «{title}» già in libreria: ricerca avviata sugli indexer.",
         "album_complete": "✅ «{title}» è già in libreria con tutte le tracce, niente da fare.",
         "will_notify": "🔔 Ti avviso qui quando è stato importato.",
+        "undo_button": "↩️ Annulla aggiunta",
+        "undoing": "⏳ Tolgo «{title}» da Lidarr…",
+        "undone": "↩️ «{title}» tolto da Lidarr.",
+        "undone_artist": "↩️ «{title}» tolto da Lidarr, insieme all'artista che aveva aggiunto.",
+        "searching_slow": "🔍 Cerco ancora… MusicBrainz in questo momento è lento.",
+        "lidarr_metadata_down": ("⚠️ Il server dei metadati di Lidarr non risponde ({error}).\n"
+                                 "Di solito è momentaneo: ritocca l'album tra un minuto."),
         "lidarr_error": "⚠️ Errore Lidarr: {error}",
         "unexpected_error": "⚠️ Errore inatteso, guarda i log del bot.",
         "queue_empty": "📭 La coda di download di Lidarr è vuota.",

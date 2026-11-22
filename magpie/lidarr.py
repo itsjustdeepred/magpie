@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from typing import NamedTuple
 
 import httpx
 
@@ -12,6 +13,14 @@ QUICK_TIMEOUT = 5
 
 class LidarrError(Exception):
     pass
+
+
+class AddResult(NamedTuple):
+    status: str  # "added", "exists" or "complete"
+    title: str
+    album_id: int
+    artist_id: int | None = None
+    new_artist: bool = False  # the artist came into Lidarr with this album
 
 
 def is_complete(album: dict) -> bool:
@@ -126,8 +135,7 @@ class Lidarr:
     async def _search_album(self, album_id: int) -> None:
         await self._send("POST", "/command", {"name": "AlbumSearch", "albumIds": [album_id]})
 
-    async def add_and_search(self, rg_mbid: str) -> tuple[str, str, int]:
-        """Returns (status, title, album_id); status is 'added', 'exists' or 'complete'."""
+    async def add_and_search(self, rg_mbid: str) -> AddResult:
         results = await self._get("/album/lookup", term=f"lidarr:{rg_mbid}")
         if not results:
             raise LidarrError("Album not found in Lidarr's metadata database")
@@ -140,16 +148,17 @@ class Lidarr:
             # complete album and PUTting it back could clobber fields.
             stored = await self._get(f"/album/{album_id}")
             if is_complete(stored):
-                return "complete", title, album_id
+                return AddResult("complete", title, album_id, stored.get("artistId"))
             if not stored.get("monitored"):
                 stored["monitored"] = True
                 await self._send("PUT", f"/album/{album_id}", stored)
             await self._search_album(album_id)
-            return "exists", title, album_id
+            return AddResult("exists", title, album_id, stored.get("artistId"))
 
         d = await self._get_defaults()
         album["monitored"] = True
         artist = album["artist"]
+        new_artist = not artist.get("id")
         artist["rootFolderPath"] = d["root"]
         artist["qualityProfileId"] = d["quality"]
         artist["metadataProfileId"] = d["metadata"]
@@ -173,7 +182,24 @@ class Lidarr:
             await self._send("PUT", f"/album/{album_id}", fresh)
 
         await self._search_album(album_id)
-        return "added", title, album_id
+        return AddResult("added", title, album_id, added.get("artistId"), new_artist)
+
+    async def undo_add(self, result: AddResult) -> None:
+        """Take back an album added by mistake. If its artist came in with it,
+        the artist goes too, otherwise Lidarr would keep an empty artist around.
+        Files are deleted: anything already downloaded belongs to the mistake."""
+        others = []
+        if result.new_artist and result.artist_id:
+            # Another album of the same artist added since (also from the bot)
+            # must survive: then only this album goes.
+            albums = await self._get("/album", artistId=result.artist_id)
+            others = [a for a in albums if a.get("id") != result.album_id and a.get("monitored")]
+        if result.new_artist and result.artist_id and not others:
+            await self._request("DELETE", f"/artist/{result.artist_id}",
+                                params={"deleteFiles": "true", "addImportListExclusion": "false"})
+        else:
+            await self._request("DELETE", f"/album/{result.album_id}",
+                                params={"deleteFiles": "true", "addImportListExclusion": "false"})
 
     async def add_artist_and_search(self, artist_mbid: str) -> tuple[str, str]:
         results = await self._get("/artist/lookup", term=f"lidarr:{artist_mbid}")

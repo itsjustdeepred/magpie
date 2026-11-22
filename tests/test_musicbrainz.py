@@ -83,3 +83,18 @@ def test_weak_filtered_results_trigger_a_broad_search(monkeypatch):
     result = asyncio.run(musicbrainz.search(q))
     assert [c.rg_mbid for c in result] == ["rg-disc", "rg-remix"]
     assert len(calls) == 2
+
+
+def test_candidate_year_is_earliest_release_and_shown_once():
+    data = {"recordings": [
+        _rec("Creep", "Radiohead", 100, [
+            _rel("rg-ph", "Pablo Honey", date="2009"),
+            _rel("rg-ph", "Pablo Honey", date="1993"),
+        ]),
+    ]}
+    q = TrackQuery(raw="Radiohead Creep", artist="Radiohead", title="Creep")
+    c = rank(data, q, 4)[0]
+    assert c.year == "1993"
+    assert c.label() == "Radiohead – Pablo Honey (1993)"
+    c.album = "Pablo Honey (1993)"
+    assert c.label() == "Radiohead – Pablo Honey (1993)"

@@ -93,11 +93,13 @@ class Candidate:
     rg_type: str
     score: int
     library: str | None = None  # Lidarr state: "complete", "missing" or None
+    year: str = ""
 
     def label(self) -> str:
         kind = f" [{self.rg_type}]" if self.rg_type not in ("", "Album") else ""
         mark = {"complete": "✅ ", "missing": "📥 "}.get(self.library or "", "")
-        return f"{mark}{self.artist} – {self.album}{kind}"
+        year = f" ({self.year})" if self.year and f"({self.year})" not in self.album else ""
+        return f"{mark}{self.artist} – {self.album}{year}{kind}"
 
 
 async def fetch_cover(rg_mbid: str) -> bytes | None:
@@ -241,6 +243,7 @@ async def search_album(query: TrackQuery, limit: int = 4) -> list[Candidate]:
             rg_mbid=rg.get("id", ""),
             rg_type=rg_type,
             score=int(rg.get("score", 0)) + TYPE_BONUS.get(rg_type, 0),
+            year=(rg.get("first-release-date") or "")[:4],
         ))
     out.sort(key=lambda c: c.score, reverse=True)
     return out[:limit]
@@ -264,6 +267,7 @@ def rank(data: dict, query: TrackQuery, limit: int) -> list[Candidate]:
     this_year = date.today().year
 
     seen: dict[str, Candidate] = {}
+    first_year: dict[str, str] = {}
     for rec in data.get("recordings", []):
         credits = rec.get("artist-credit") or []
         if not credits:
@@ -299,6 +303,10 @@ def rank(data: dict, query: TrackQuery, limit: int) -> list[Candidate]:
             if len(rel_date) >= 4 and rel_date[:4].isdigit():
                 year_bonus = max(0, this_year + 4 - int(rel_date[:4])) // 2
             score = int(rec.get("score", 0)) + TYPE_BONUS.get(rg_type, 0) + year_bonus - penalty
+            year = rel_date[:4] if rel_date[:4].isdigit() else ""
+            # The group's year is its earliest release, whichever recording scored best.
+            if year and (rg_id not in first_year or year < first_year[rg_id]):
+                first_year[rg_id] = year
             if rg_id in seen and seen[rg_id].score >= score:
                 continue
             seen[rg_id] = Candidate(
@@ -311,5 +319,7 @@ def rank(data: dict, query: TrackQuery, limit: int) -> list[Candidate]:
                 score=score,
             )
 
+    for rg_id, c in seen.items():
+        c.year = first_year.get(rg_id, "")
     ranked = sorted(seen.values(), key=lambda c: c.score, reverse=True)
     return ranked[:limit]

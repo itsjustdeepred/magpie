@@ -45,3 +45,34 @@ def test_queue_line():
         "size": 200, "sizeleft": 50, "trackedDownloadState": "downloading", "timeleft": "00:05:00",
     })
     assert line == "• Daft Punk – Discovery · 75% · downloading · 00:05:00"
+
+
+def test_undo_removes_album_and_watch():
+    import asyncio
+    from types import SimpleNamespace
+
+    from magpie import bot
+    from magpie.lidarr import AddResult
+
+    added = AddResult("added", "Turk Murphy – Turk No. 3", 15719, 422, new_artist=True)
+    texts, undone, removed = [], [], []
+
+    class FakeLidarr:
+        async def undo_add(self, r):
+            undone.append(r)
+
+    class FakeWatcher:
+        def remove(self, album_id, chat_id):
+            removed.append((album_id, chat_id))
+
+    async def fake_update(q, text, markup=None):
+        texts.append(text)
+
+    bot._update_prompt, orig = fake_update, bot._update_prompt
+    try:
+        ctx = SimpleNamespace(bot_data={"lidarr": FakeLidarr(), "watcher": FakeWatcher()})
+        asyncio.run(bot._undo(None, ctx, bot.Pending([], owner=1, added=added), chat_id=42))
+    finally:
+        bot._update_prompt = orig
+    assert undone == [added] and removed == [(15719, 42)]
+    assert "Turk Murphy" in texts[-1]

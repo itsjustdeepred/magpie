@@ -52,8 +52,8 @@ def test_existing_album_is_updated_from_stored_resource():
             return httpx.Response(200, json=stored)
         return httpx.Response(200, json={})
 
-    status, title, album_id = asyncio.run(make(handler).add_and_search("rg"))
-    assert (status, title, album_id) == ("exists", "Daft Punk – Discovery", 7)
+    r = asyncio.run(make(handler).add_and_search("rg"))
+    assert (r.status, r.title, r.album_id, r.new_artist) == ("exists", "Daft Punk – Discovery", 7, False)
     put = next(c for c in calls if c[0] == "PUT")
     assert put[2]["anyField"] == "keep" and put[2]["monitored"] is True
     assert calls[-1][2] == {"name": "AlbumSearch", "albumIds": [7]}
@@ -97,3 +97,34 @@ def test_pick_unknown_profile_is_reported():
                                        transport=httpx.MockTransport(handler))
     with pytest.raises(LidarrError, match="Lossless"):
         asyncio.run(lidarr.validate())
+
+
+def test_undo_removes_new_artist_but_only_the_album_otherwise():
+    from magpie.lidarr import AddResult
+    calls = []
+
+    def handler(req: httpx.Request):
+        if req.method == "GET":
+            return httpx.Response(200, json=[{"id": 5, "monitored": True}, {"id": 8, "monitored": False}])
+        calls.append((req.method, req.url.path, dict(req.url.params)))
+        return httpx.Response(200)
+
+    lidarr = make(handler)
+    asyncio.run(lidarr.undo_add(AddResult("added", "A – B", 5, 9, new_artist=True)))
+    asyncio.run(lidarr.undo_add(AddResult("added", "A – C", 6, 9, new_artist=False)))
+    assert [(m, p) for m, p, _ in calls] == [("DELETE", "/api/v1/artist/9"), ("DELETE", "/api/v1/album/6")]
+    assert all(q["deleteFiles"] == "true" for _, _, q in calls)
+
+
+def test_undo_keeps_new_artist_with_other_monitored_albums():
+    from magpie.lidarr import AddResult
+    calls = []
+
+    def handler(req: httpx.Request):
+        if req.method == "GET":
+            return httpx.Response(200, json=[{"id": 5, "monitored": True}, {"id": 8, "monitored": True}])
+        calls.append((req.method, req.url.path))
+        return httpx.Response(200)
+
+    asyncio.run(make(handler).undo_add(AddResult("added", "A – B", 5, 9, new_artist=True)))
+    assert calls == [("DELETE", "/api/v1/album/5")]

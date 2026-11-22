@@ -36,6 +36,12 @@ run through Deezer's public search, which is forgiving about word order and
 typos and returns artist, title and ISRC; MusicBrainz then matches those
 exactly. Karaoke, covers, TikTok/sped-up versions are skipped unless asked for.
 
+After an album is added, an **↩️ Undo** button takes it back out of Lidarr
+(files included; the artist too, if it came in only with that album), for
+when the similar-looking candidate was the wrong one. Candidates show their
+release year, and a slow MusicBrainz is announced instead of leaving
+"Searching…" hanging.
+
 The confirmation message shows the album cover (from the [Cover Art
 Archive](https://coverartarchive.org)) when one is available.
 

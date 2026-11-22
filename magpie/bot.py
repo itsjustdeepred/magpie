@@ -24,7 +24,7 @@ from telegram.ext import (
 from . import deezer, musicbrainz, resolver
 from .config import Config
 from .i18n import t
-from .lidarr import Lidarr, LidarrError
+from .lidarr import AddResult, Lidarr, LidarrError
 from .notify import ImportWatcher
 
 log = logging.getLogger(__name__)
@@ -33,6 +33,8 @@ MAX_PENDING = 200
 PENDING_TTL = 3600
 HEARTBEAT_FILE = Path(os.environ.get("HEARTBEAT_FILE", "/tmp/magpie.heartbeat"))
 HEARTBEAT_EVERY = 30
+# After this long without an answer, tell the user we're still on it.
+SLOW_SEARCH_AFTER = 8
 
 def _e(s: str) -> str:
     # Quotes need no escaping outside attributes; keeps "It's" readable.
@@ -44,6 +46,7 @@ class Pending:
     candidates: list[musicbrainz.Candidate]
     owner: int | None  # user who asked; None (channel posts) means anyone in the chat
     created: float = field(default_factory=time.monotonic)
+    added: AddResult | None = None  # set once an album was added: enables "Undo"
 
 
 PENDING: OrderedDict[str, Pending] = OrderedDict()
@@ -401,13 +404,21 @@ async def on_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def _handle_query(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text: str) -> None:
     note = await update.effective_message.reply_text(t("searching"))
+
+    async def still_searching() -> None:
+        await asyncio.sleep(SLOW_SEARCH_AFTER)
+        await _safe_edit(note, t("searching_slow"))
+
+    slow = asyncio.create_task(still_searching())
     try:
-        await _search_and_prompt(update, ctx, note, text)
+        await _search_and_prompt(update, ctx, note, text, slow)
     except musicbrainz.MusicBrainzUnavailable:
         await _safe_edit(note, t("mb_unavailable"))
     except Exception:
         log.exception("Failed to handle %r", text)
         await _safe_edit(note, t("unexpected_error"))
+    finally:
+        slow.cancel()
 
 
 async def _mark_library(lidarr: Lidarr, candidates: list[musicbrainz.Candidate]) -> None:
@@ -421,7 +432,8 @@ async def _mark_library(lidarr: Lidarr, candidates: list[musicbrainz.Candidate])
 
 
 async def _search_and_prompt(update: Update, ctx: ContextTypes.DEFAULT_TYPE,
-                             note: Message, text: str) -> None:
+                             note: Message, text: str,
+                             slow: asyncio.Task | None = None) -> None:
     msg = update.effective_message
     chat_id, user_id = _ids(update)
     try:
@@ -474,6 +486,9 @@ async def _search_and_prompt(update: Update, ctx: ContextTypes.DEFAULT_TYPE,
                 candidates = _artist_candidates(*artist_hit, disco)
                 missing = bool(candidates)
 
+    if slow is not None:
+        # From here on we edit/replace the note ourselves.
+        slow.cancel()
     log.info("Candidates for %r: %s", query.raw, [c.label() for c in candidates])
     if not candidates:
         if artist_known:
@@ -590,6 +605,10 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await _update_prompt(q, t("cancelled"))
         return
 
+    if action == "u":
+        await _undo(q, ctx, pending, chat_id)
+        return
+
     if action == "l":
         cand = pending.candidates[0]
         await _update_prompt(q, t("adding_artist", artist=cand.artist))
@@ -608,18 +627,47 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         return
     await _update_prompt(q, t("adding", label=cand.label()))
     try:
-        status, title, album_id = await lidarr.add_and_search(cand.rg_mbid)
+        result = await lidarr.add_and_search(cand.rg_mbid)
     except Exception as e:
         await _add_failed(q, token, pending, keyboard, e, cand.rg_mbid)
         return
 
-    text = t({"complete": "album_complete", "exists": "album_exists"}.get(status, "album_added"),
-             title=title)
+    text = t({"complete": "album_complete", "exists": "album_exists"}.get(result.status, "album_added"),
+             title=result.title)
     watcher: ImportWatcher | None = ctx.bot_data.get("watcher")
-    if watcher is not None and status != "complete":
-        watcher.add(album_id, chat_id, title, q.message.message_id if q.message else None)
+    if watcher is not None and result.status != "complete":
+        watcher.add(result.album_id, chat_id, result.title,
+                    q.message.message_id if q.message else None)
         text += "\n" + t("will_notify")
-    await _update_prompt(q, text)
+    undo = None
+    if result.status == "added":
+        # A wrong pick is easy to make (similar titles, tributes): offer a way
+        # back while the prompt is still fresh.
+        utoken = _store_pending(Pending([], owner=pending.owner, added=result))
+        undo = InlineKeyboardMarkup([[InlineKeyboardButton(t("undo_button"),
+                                                           callback_data=f"u:{utoken}")]])
+    await _update_prompt(q, text, undo)
+
+
+async def _undo(q, ctx: ContextTypes.DEFAULT_TYPE, pending: Pending, chat_id: int) -> None:
+    lidarr: Lidarr = ctx.bot_data["lidarr"]
+    added = pending.added
+    if added is None:
+        await _update_prompt(q, t("expired"))
+        return
+    await _update_prompt(q, t("undoing", title=added.title))
+    try:
+        await lidarr.undo_add(added)
+    except LidarrError as e:
+        log.error("Undo of %s failed: %s", added.title, e)
+        await _update_prompt(q, t("lidarr_error", error=e))
+        return
+    watcher: ImportWatcher | None = ctx.bot_data.get("watcher")
+    if watcher is not None:
+        watcher.remove(added.album_id, chat_id)
+    log.info("Undid add of %s (album %s, artist removed: %s)", added.title, added.album_id,
+             added.new_artist)
+    await _update_prompt(q, t("undone_artist" if added.new_artist else "undone", title=added.title))
 
 
 async def _add_failed(q, token: str, pending: Pending, keyboard, error: Exception,
@@ -627,7 +675,12 @@ async def _add_failed(q, token: str, pending: Pending, keyboard, error: Exceptio
     """Show the error but keep the buttons, so the user can simply retry."""
     if isinstance(error, LidarrError):
         log.error("Lidarr: %s", error)
-        text = t("lidarr_error", error=error)
+        msg = str(error)
+        if "/lookup" in msg and msg[:3] in ("502", "503", "504"):
+            # Lidarr asks its own metadata server (api.lidarr.audio) on lookup.
+            text = t("lidarr_metadata_down", error=msg[:3])
+        else:
+            text = t("lidarr_error", error=error)
     else:
         log.error("Unexpected error while adding %s", mbid, exc_info=error)
         text = t("unexpected_error")
