@@ -11,7 +11,7 @@ from pathlib import Path
 
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from telegram.constants import ChatType, ParseMode
-from telegram.error import BadRequest, TelegramError
+from telegram.error import BadRequest, NetworkError, TelegramError
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -21,7 +21,7 @@ from telegram.ext import (
     filters,
 )
 
-from . import musicbrainz, resolver
+from . import deezer, musicbrainz, resolver
 from .config import Config
 from .i18n import t
 from .lidarr import Lidarr, LidarrError
@@ -149,7 +149,25 @@ async def _heartbeat() -> None:
 
 
 async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if update is None and isinstance(ctx.error, NetworkError):
+        # Polling hiccups (Telegram's "Bad Gateway", timeouts): the library
+        # retries on its own, a full traceback each time is just noise.
+        log.warning("Telegram polling: %s", ctx.error)
+        return
     log.error("Unhandled error while processing %s", update, exc_info=ctx.error)
+
+
+async def _via_deezer(query: resolver.TrackQuery, keep_artist: bool) -> resolver.TrackQuery | None:
+    """Ask Deezer which song the query means; None if it has no convincing answer."""
+    if keep_artist and query.artist:
+        hit = await deezer.lookup(query.title or query.raw, artist=query.artist)
+    else:
+        hit = await deezer.lookup(query.raw)
+    if not hit:
+        return None
+    log.info("Deezer: %r -> %s - %s (ISRC %s)", query.raw, hit.artist, hit.title, hit.isrc)
+    return resolver.TrackQuery(raw=query.raw, artist=hit.artist, title=hit.title,
+                               source=query.source, kind="track", isrc=hit.isrc)
 
 
 def _ids(update: Update) -> tuple[int, int | None]:
@@ -436,7 +454,18 @@ async def _search_and_prompt(update: Update, ctx: ContextTypes.DEFAULT_TYPE,
     if not candidates and query.kind != "artist":
         artist_hit = None
         disco = []
+        # Loose text or a title without artist (Shazam, typed): let Deezer
+        # work out artist + title + ISRC first, MusicBrainz then matches exactly.
+        if query.kind == "track" and not query.artist and not query.isrc:
+            query = await _via_deezer(query, keep_artist=False) or query
         candidates = await musicbrainz.search(query)
+        if not candidates and query.kind == "track" and not query.isrc:
+            # Artist known but MusicBrainz has nothing under that spelling
+            # ("KITSCHKRIEG feat. ...", odd channel names): normalize and retry.
+            better = await _via_deezer(query, keep_artist=True)
+            if better and (better.artist, better.title) != (query.artist, query.title):
+                query = better
+                candidates = await musicbrainz.search(query)
         if not candidates and query.artist:
             artist_hit = await musicbrainz.find_artist(query.artist)
             artist_known = artist_hit is not None
@@ -502,7 +531,9 @@ async def _search_and_prompt(update: Update, ctx: ContextTypes.DEFAULT_TYPE,
         try:
             await msg.reply_photo(photo=cover, caption=_truncate(caption, 1024),
                                   parse_mode=ParseMode.HTML, reply_markup=markup)
-        except BadRequest as e:
+        except TelegramError as e:
+            # BadRequest (bad image) or a timeout uploading it: the text
+            # version of the prompt still works.
             log.warning("Could not send the cover (%s), falling back to text", e)
         else:
             # Only now: deleting first would leave the user with nothing if

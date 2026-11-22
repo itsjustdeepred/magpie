@@ -34,6 +34,11 @@ SHAZAM_ID_RE = re.compile(r"/(?:song|track)/(\d+)")
 SHAZAM_DESC_RE = re.compile(r"^Listen to (.+) by (.+?)\. See ")
 BY_RE = re.compile(r"^(.+), by (.+)$")
 
+# "Artist feat. Guest", "Title (feat. Guest)": MusicBrainz credits guests
+# separately, so an exact phrase search with them included finds nothing.
+FEAT_RE = re.compile(r"\s*[(\[]?\s*\b(?:feat\.?|ft\.?|featuring|prod\.?\s+by)\s+[^)\]]*[)\]]?", re.IGNORECASE)
+
+
 # Share links that only redirect to a canonical URL we know how to handle.
 SHORTENERS = ("spotify.link", "link.deezer.com", "deezer.page.link", "dzr.page.link")
 
@@ -57,6 +62,34 @@ def _clean(s: str) -> str:
     s = re.sub(r"\s+", " ", s).strip(" -–—|")
     s = TRAILING_NOISE_RE.sub("", s)
     return s.strip()
+
+
+def strip_feat(s: str | None) -> str | None:
+    """'KITSCHKRIEG feat. BLUMENGARTEN & SHIRIN DAVID' -> 'KITSCHKRIEG'."""
+    if not s:
+        return s
+    out = re.sub(r"\s+", " ", FEAT_RE.sub("", s)).strip(" -–—,&")
+    return out or s
+
+
+def parse_share_text(prefix: str) -> tuple[str | None, str | None]:
+    """(title, artist) from the text an app puts before a shared link."""
+    prefix = re.sub(r"\s+", " ", prefix).strip()
+    if not prefix or len(prefix) > 200:
+        return None, None
+    # rpartition-like: the artist follows the LAST separator ("Stand by Me by Ben E. King").
+    best = None
+    # Lookahead so separators can't swallow each other's spaces ("By and By di Caamp").
+    for m in re.finditer(r"\s(?:by|di|von|de|par|door|av|od)(?=\s)", prefix, re.IGNORECASE):
+        best = m
+    if not best:
+        return None, None
+    title = prefix[:best.start()]
+    title = re.sub(r"^.*?\bdiscover(?:ed)?\s+", "", title, flags=re.IGNORECASE)
+    artist = prefix[best.end():].strip().rstrip(".!").strip()
+    if not title or not artist:
+        return None, None
+    return _clean(title), artist
 
 
 def _split_dash(s: str) -> tuple[str | None, str | None]:
@@ -162,13 +195,33 @@ async def resolve(text: str) -> TrackQuery:
     if not m:
         cleaned = _clean(text)
         artist, title = _split_dash(cleaned)
-        return TrackQuery(raw=cleaned, artist=artist, title=title, source="text")
+        query = TrackQuery(raw=cleaned, artist=artist, title=title, source="text")
+        return normalize(query) if artist else query
 
     url = m.group(0).rstrip(").,>]!?")
     async with httpx.AsyncClient(
         follow_redirects=True, timeout=15, headers={"User-Agent": BROWSER_UA}
     ) as client:
-        return await _dispatch(client, url)
+        query = await _dispatch(client, url)
+    return _with_share_text(query, text[:m.start()])
+
+
+def _with_share_text(query: TrackQuery, prefix: str) -> TrackQuery:
+    """Fill a missing artist from the text shared with the link, then drop
+    featured guests, which only get in the way of the search."""
+    if not query.artist and query.kind == "track":
+        title, artist = parse_share_text(prefix)
+        if artist:
+            query = _query(query.source, query.kind, artist=artist,
+                           title=title or query.title, isrc=query.isrc)
+    return normalize(query)
+
+
+def normalize(query: TrackQuery) -> TrackQuery:
+    artist, title = strip_feat(query.artist), strip_feat(query.title)
+    if (artist, title) == (query.artist, query.title):
+        return query
+    return _query(query.source, query.kind, artist=artist, title=title, isrc=query.isrc)
 
 
 async def _dispatch(client: httpx.AsyncClient, url: str, depth: int = 0) -> TrackQuery:

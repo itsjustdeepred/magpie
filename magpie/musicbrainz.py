@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import random
 import re
 import time
 from dataclasses import dataclass
@@ -18,7 +19,11 @@ USER_AGENT = f"Magpie/{__version__} ( https://github.com/itsjustdeepred/magpie )
 HEADERS = {"User-Agent": USER_AGENT, "Accept": "application/json"}
 
 WS = "https://musicbrainz.org/ws/2"
-RETRIES = 4
+# MusicBrainz sheds load with fast 503s (global, not per client): they come
+# in bursts of a few seconds, so keep trying for ~40 s with growing, jittered
+# pauses instead of giving up after ~20 s.
+RETRIES = 7
+MAX_PAUSE = 10.0
 MAX_DISCOGRAPHY = 500
 
 _throttle = asyncio.Lock()
@@ -64,8 +69,14 @@ async def _ws_get(path: str, **params) -> dict:
             if r.status_code not in (502, 503, 504):
                 r.raise_for_status()
                 return r.json()
-            log.warning("MusicBrainz %s answered %s", path, r.status_code)
-        await asyncio.sleep(2 * (attempt + 1))
+            log.warning("MusicBrainz %s answered %s (attempt %d/%d)", path, r.status_code,
+                        attempt + 1, RETRIES)
+            retry_after = r.headers.get("retry-after", "")
+            if retry_after.isdigit():
+                await asyncio.sleep(min(float(retry_after), MAX_PAUSE))
+                continue
+        if attempt < RETRIES - 1:
+            await asyncio.sleep(min(1.5 * 2 ** attempt, MAX_PAUSE) * random.uniform(0.7, 1.3))
     raise MusicBrainzUnavailable(path)
 
 

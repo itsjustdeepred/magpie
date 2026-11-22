@@ -25,9 +25,16 @@ the bot posts a 🎉 notification in the same chat.
 ## Flow
 
 ```
-message/link → resolver (oEmbed / APIs / og-tags) → MusicBrainz (ISRC or recording → release group)
+message/link → resolver (oEmbed / APIs / og-tags) → [Deezer search, for loose text]
+            → MusicBrainz (ISRC or recording → release group)
             → Telegram confirmation → Lidarr API (album add + AlbumSearch) → indexers
 ```
+
+Loose input (a bare title, "lewis dean smells like teen spirit", a Shazam
+link whose page has no artist, an artist name with `feat.` guests) is first
+run through Deezer's public search, which is forgiving about word order and
+typos and returns artist, title and ISRC; MusicBrainz then matches those
+exactly. Karaoke, covers, TikTok/sped-up versions are skipped unless asked for.
 
 The confirmation message shows the album cover (from the [Cover Art
 Archive](https://coverartarchive.org)) when one is available.
@@ -173,14 +180,14 @@ missing keys automatically fall back to English.
 | Source | Method |
 |---|---|
 | YouTube / YouTube Music (incl. Shorts, youtu.be) | oEmbed (title + channel) |
-| Shazam | song page (og-tags) |
+| Shazam | song page (og-tags), or the "Title by/di Artist" text shared with the link |
 | Spotify — track / album / artist | oEmbed + og-tags |
 | Deezer — track / album / artist | public API; tracks are matched by **ISRC** |
 | Apple Music — song / album / artist | iTunes lookup API |
 | Bandcamp — track / album | og-tags |
 | Short share links (`spotify.link`, `link.deezer.com`, …) | followed, then as above |
 | Other links | page og:title |
-| Free text | `Artist - Title`, an artist name, or free search |
+| Free text | `Artist - Title`, an artist name, or free search (via Deezer) |
 
 Links to private or local addresses (e.g. `http://localhost`, `192.168.x.x`)
 are refused, redirects included.

@@ -118,3 +118,34 @@ def test_shazam_id():
     m = resolver.SHAZAM_ID_RE.search("https://www.shazam.com/song/1836226731/loser")
     assert m.group(1) == "1836226731"
     assert resolver.SHAZAM_ID_RE.search("https://www.shazam.com/track/20066955/x").group(1) == "20066955"
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("By and By di Caamp", ("By and By", "Caamp")),
+    ("I used Shazam to discover Stand by Me by Ben E. King.", ("Stand by Me", "Ben E. King")),
+    ("Gut Genug von KITSCHKRIEG", ("Gut Genug", "KITSCHKRIEG")),
+    ("", (None, None)),
+    ("just a title", (None, None)),
+])
+def test_parse_share_text(text, expected):
+    assert resolver.parse_share_text(text) == expected
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("KITSCHKRIEG feat. BLUMENGARTEN & SHIRIN DAVID", "KITSCHKRIEG"),
+    ("Gut Genug feat. BLUMENGARTEN & SHIRIN DAVID", "Gut Genug"),
+    ("Song (feat. X)", "Song"),
+    ("Song [ft. Y] (Remix)", "Song (Remix)"),
+    ("Simon & Garfunkel", "Simon & Garfunkel"),
+])
+def test_strip_feat(raw, expected):
+    assert resolver.strip_feat(raw) == expected
+
+
+def test_share_text_fills_missing_artist():
+    q = resolver.TrackQuery(raw="by and by", title="by and by", source="shazam")
+    out = resolver._with_share_text(q, "By and By di Caamp ")
+    assert (out.artist, out.title) == ("Caamp", "By and By")
+    # A page that already named the artist wins over the share text.
+    q = resolver.TrackQuery(raw="Radiohead Creep", artist="Radiohead", title="Creep", source="shazam")
+    assert resolver._with_share_text(q, "Something di Else").artist == "Radiohead"
