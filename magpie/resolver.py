@@ -19,8 +19,9 @@ SHAZAM_UA = "Mozilla/5.0"
 MAX_PAGE_BYTES = 1_000_000
 MAX_REDIRECTS = 5
 
+# "(Taylor's Version)" is not noise: it is another recording, on another album.
 NOISE_RE = re.compile(
-    r"[(\[][^)\]]*(?:official|video|audio|visualizer|lyric|remaster|version|"
+    r"[(\[](?![^)\]]*\w['’]s version)[^)\]]*(?:official|video|audio|visualizer|lyric|remaster|version|"
     r"hd|4k|ufficiale|testo|explicit|hq)[^)\]]*[)\]]",
     re.IGNORECASE,
 )

@@ -11,6 +11,9 @@ from magpie.resolver import _clean, _clean_channel, _meta_tags, _og_query, _spli
     ("Artist - Song [HD]", "Artist - Song"),
     ("Artist - Song official music video", "Artist - Song"),
     ("  Artist  -  Song | ", "Artist - Song"),
+    ("Taylor Swift - Love Story (Taylor's Version) [Official Audio]",
+     "Taylor Swift - Love Story (Taylor's Version)"),
+    ("Artist - Song (Album Version)", "Artist - Song"),
 ])
 def test_clean(raw, expected):
     assert _clean(raw) == expected
