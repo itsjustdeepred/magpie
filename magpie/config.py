@@ -68,7 +68,9 @@ class Config:
     notify: bool = True
     notify_days: int = 7
     notify_interval: int = 120
-    allowed_chats: set[int] = field(default_factory=set)
+    env_chats: set[int] = field(default_factory=set)      # ALLOWED_CHAT_IDS
+    added_chats: set[int] = field(default_factory=set)    # /allow
+    denied_chats: set[int] = field(default_factory=set)   # /deny on a chat of ALLOWED_CHAT_IDS
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -100,9 +102,13 @@ class Config:
             notify_days=_int_env("NOTIFY_MAX_DAYS", 7, minimum=1),
             notify_interval=_int_env("NOTIFY_INTERVAL", 120, minimum=30),
         )
-        cfg.allowed_chats = parse_chat_ids(os.environ.get("ALLOWED_CHAT_IDS", ""))
-        cfg.allowed_chats |= _load_saved_chats()
+        cfg.env_chats = parse_chat_ids(os.environ.get("ALLOWED_CHAT_IDS", ""))
+        cfg.added_chats, cfg.denied_chats = _load_saved_chats()
         return cfg
+
+    @property
+    def allowed_chats(self) -> set[int]:
+        return (self.env_chats | self.added_chats) - self.denied_chats
 
     def is_admin(self, user_id: int | None) -> bool:
         return self.admin_user_id is not None and user_id == self.admin_user_id
@@ -111,12 +117,21 @@ class Config:
         return chat_id in self.allowed_chats or self.is_admin(user_id)
 
     def allow_chat(self, chat_id: int) -> None:
-        self.allowed_chats.add(chat_id)
-        _save_chats(self.allowed_chats)
+        self.denied_chats.discard(chat_id)
+        if chat_id not in self.env_chats:
+            self.added_chats.add(chat_id)
+        self._save_chats()
 
     def deny_chat(self, chat_id: int) -> None:
-        self.allowed_chats.discard(chat_id)
-        _save_chats(self.allowed_chats)
+        self.added_chats.discard(chat_id)
+        if chat_id in self.env_chats:
+            self.denied_chats.add(chat_id)
+        self._save_chats()
+
+    def _save_chats(self) -> None:
+        """Only what was changed by command: ALLOWED_CHAT_IDS stays the owner's to edit."""
+        save_json(ALLOWED_CHATS_FILE, {"allowed": sorted(self.added_chats - self.env_chats),
+                                       "denied": sorted(self.denied_chats)})
 
 
 def load_json(path: Path, default):
@@ -137,13 +152,13 @@ def save_json(path: Path, data) -> None:
     tmp.replace(path)
 
 
-def _load_saved_chats() -> set[int]:
-    data = load_json(ALLOWED_CHATS_FILE, [])
-    if not isinstance(data, list):
-        log.warning("Ignoring %s: expected a JSON list", ALLOWED_CHATS_FILE)
-        return set()
-    return {c for c in data if isinstance(c, int)}
-
-
-def _save_chats(chats: set[int]) -> None:
-    save_json(ALLOWED_CHATS_FILE, sorted(chats))
+def _load_saved_chats() -> tuple[set[int], set[int]]:
+    """The chats added with /allow and those refused with /deny."""
+    data = load_json(ALLOWED_CHATS_FILE, {})
+    if isinstance(data, list):  # up to 0.2.0: one list, with the chats of ALLOWED_CHAT_IDS in it
+        data = {"allowed": data}
+    if not isinstance(data, dict):
+        log.warning("Ignoring %s: expected a JSON object", ALLOWED_CHATS_FILE)
+        return set(), set()
+    allowed, denied = (data.get(key) or [] for key in ("allowed", "denied"))
+    return {c for c in allowed if isinstance(c, int)}, {c for c in denied if isinstance(c, int)}

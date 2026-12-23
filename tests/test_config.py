@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from magpie import config
@@ -41,7 +43,7 @@ def test_allow_persists_atomically(monkeypatch, tmp_path):
     _env(monkeypatch, ALLOWED_CHAT_IDS="5")
     cfg = Config.from_env()
     cfg.allow_chat(-100)
-    assert path.read_text() == "[-100, 5]"
+    assert json.loads(path.read_text()) == {"allowed": [-100], "denied": []}
     assert not path.with_name("chats.json.tmp").exists()
     assert Config.from_env().allowed_chats == {5, -100}
 
@@ -52,3 +54,33 @@ def test_corrupt_whitelist_is_ignored(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "ALLOWED_CHATS_FILE", path)
     _env(monkeypatch)
     assert Config.from_env().allowed_chats == set()
+
+
+def test_deny_outlives_a_restart_for_a_chat_of_the_env(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "ALLOWED_CHATS_FILE", tmp_path / "chats.json")
+    _env(monkeypatch, ALLOWED_CHAT_IDS="5,6")
+    Config.from_env().deny_chat(5)
+    cfg = Config.from_env()
+    assert cfg.allowed_chats == {6}
+    assert not cfg.is_allowed(5)
+    cfg.allow_chat(5)
+    assert Config.from_env().allowed_chats == {5, 6}
+
+
+def test_a_chat_taken_out_of_the_env_is_no_longer_allowed(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "ALLOWED_CHATS_FILE", tmp_path / "chats.json")
+    _env(monkeypatch, ALLOWED_CHAT_IDS="5,6")
+    Config.from_env().allow_chat(-100)
+    _env(monkeypatch, ALLOWED_CHAT_IDS="6")
+    assert Config.from_env().allowed_chats == {6, -100}
+
+
+def test_whitelist_of_an_older_version_is_read(monkeypatch, tmp_path):
+    path = tmp_path / "chats.json"
+    path.write_text("[-100, 5]")
+    monkeypatch.setattr(config, "ALLOWED_CHATS_FILE", path)
+    _env(monkeypatch, ALLOWED_CHAT_IDS="5")
+    cfg = Config.from_env()
+    assert cfg.allowed_chats == {5, -100}
+    cfg.deny_chat(5)
+    assert Config.from_env().allowed_chats == {-100}

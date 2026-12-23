@@ -165,7 +165,9 @@ The bot only replies to whitelisted chats:
 
 - type `/id` in a chat (or add the bot to a group/channel) to discover its id;
 - put it in `ALLOWED_CHAT_IDS` in `.env`, **or** set `ADMIN_USER_ID` and use
-  `/allow <id>` directly from Telegram (`/deny` removes, `/chats` lists).
+  `/allow <id>` directly from Telegram (`/deny` removes, `/chats` lists). A chat
+  refused with `/deny` stays refused, even if it is in `ALLOWED_CHAT_IDS`, until
+  you `/allow` it again.
 
 For **groups**: by default (`GROUP_TRIGGER=smart`) the bot ignores normal
 conversation and only answers messages containing a link, mentioning it
