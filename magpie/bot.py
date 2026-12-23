@@ -597,8 +597,9 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await q.answer(t("not_your_request"), show_alert=True)
         return
     await q.answer()
-    # Pop before the slow Lidarr call so a double tap can't add twice.
-    PENDING.pop(token, None)
+    # Whoever pops it acts on it: a double tap gets here twice, before the slow Lidarr call.
+    if PENDING.pop(token, None) is None:
+        return
     keyboard = q.message.reply_markup if q.message else None
 
     if action == "x":

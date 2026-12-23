@@ -76,3 +76,40 @@ def test_undo_removes_album_and_watch():
         bot._update_prompt = orig
     assert undone == [added] and removed == [(15719, 42)]
     assert "Turk Murphy" in texts[-1]
+
+
+def test_double_tap_adds_once(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from magpie.lidarr import AddResult
+    from magpie.musicbrainz import Candidate
+
+    added = []
+
+    class FakeLidarr:
+        async def add_and_search(self, mbid):
+            added.append(mbid)
+            await asyncio.sleep(0.01)
+            return AddResult("exists", "A – B", 5)
+
+    async def answer(*a, **kw):
+        await asyncio.sleep(0.001)          # a round trip to Telegram
+
+    async def fake_update(q, text, markup=None):
+        pass
+
+    monkeypatch.setattr(bot, "_update_prompt", fake_update)
+    cand = Candidate("A", "am", "T", "B", "rg", "Album", 100)
+    token = bot._store_pending(bot.Pending([cand], owner=1))
+    ctx = SimpleNamespace(bot_data={"lidarr": FakeLidarr(), "cfg": SimpleNamespace(
+        is_allowed=lambda c, u: True, is_admin=lambda u: False)})
+    update = SimpleNamespace(
+        effective_chat=SimpleNamespace(id=1), effective_user=SimpleNamespace(id=1),
+        callback_query=SimpleNamespace(data=f"a:{token}:0", message=None, answer=answer))
+
+    async def main():
+        await asyncio.gather(bot.on_button(update, ctx), bot.on_button(update, ctx))
+
+    asyncio.run(main())
+    assert added == ["rg"]
