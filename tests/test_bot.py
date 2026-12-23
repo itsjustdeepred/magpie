@@ -113,3 +113,20 @@ def test_double_tap_adds_once(monkeypatch):
 
     asyncio.run(main())
     assert added == ["rg"]
+
+
+def test_commands_work_in_channels():
+    from datetime import datetime
+
+    from telegram import Chat, Message, MessageEntity, Update, User
+
+    from magpie.config import Config
+
+    app = bot.build_app(Config("1:a", "http://lidarr", "key", None, None, None, None), None)
+    app.bot._bot_user = User(9, "magpie", True, username="magpie_bot")
+    post = Message(1, datetime.now(), Chat(-1001, "channel"), text="/id",
+                   entities=[MessageEntity("bot_command", 0, 3)])
+    post.set_bot(app.bot)
+    update = Update(1, channel_post=post)
+    matched = [h.callback for h in app.handlers[0] if h.check_update(update) not in (None, False)]
+    assert matched == [bot.cmd_id]

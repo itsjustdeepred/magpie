@@ -86,15 +86,13 @@ def build_app(cfg: Config, lidarr: Lidarr) -> Application:
     app.bot_data["cfg"] = cfg
     app.bot_data["lidarr"] = lidarr
 
-    app.add_handler(CommandHandler("start", cmd_start))
-    app.add_handler(CommandHandler("help", cmd_start))
-    app.add_handler(CommandHandler("id", cmd_id))
-    app.add_handler(CommandHandler("allow", cmd_allow))
-    app.add_handler(CommandHandler("deny", cmd_deny))
-    app.add_handler(CommandHandler("chats", cmd_chats))
-    app.add_handler(CommandHandler("add", cmd_add))
-    app.add_handler(CommandHandler("queue", cmd_queue))
-    app.add_handler(CommandHandler("status", cmd_status))
+    # By default a CommandHandler ignores channel posts, and in a channel /id is
+    # the way to find out the id to whitelist.
+    anywhere = filters.UpdateType.MESSAGES | filters.UpdateType.CHANNEL_POSTS
+    for name, handler in (("start", cmd_start), ("help", cmd_start), ("id", cmd_id),
+                          ("allow", cmd_allow), ("deny", cmd_deny), ("chats", cmd_chats),
+                          ("add", cmd_add), ("queue", cmd_queue), ("status", cmd_status)):
+        app.add_handler(CommandHandler(name, handler, filters=anywhere))
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(
         filters.TEXT & ~filters.COMMAND & ~filters.UpdateType.EDITED, on_message))
