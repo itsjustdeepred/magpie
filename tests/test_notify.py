@@ -48,3 +48,22 @@ def test_watcher_gives_up_after_max_days(monkeypatch, tmp_path):
     asyncio.run(watcher.check())
     assert "4/10" in bot.sent[0][1]
     assert len(watcher) == 0
+
+
+def test_album_added_while_a_notification_is_sent(monkeypatch, tmp_path):
+    monkeypatch.setattr(notify, "WATCHES_FILE", tmp_path / "watches.json")
+    done = {"trackCount": 2, "trackFileCount": 2}
+    albums = [{"id": 1, "statistics": done}, {"id": 2, "statistics": done}]
+
+    class BusyBot(FakeBot):
+        async def send_message(self, chat_id, text, reply_parameters=None):
+            await super().send_message(chat_id, text)
+            watcher.add(9, 100, "A – New", reply_to=None)
+
+    bot = BusyBot()
+    watcher = notify.ImportWatcher(FakeLidarr(albums), bot, interval=60, max_days=7)
+    watcher.add(1, 100, "A – One", reply_to=None)
+    watcher.add(2, 100, "A – Two", reply_to=None)
+    asyncio.run(watcher.check())
+    assert len(bot.sent) == 2
+    assert list(watcher._watches) == ["9:100"]

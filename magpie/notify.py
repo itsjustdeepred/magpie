@@ -65,7 +65,8 @@ class ImportWatcher:
 
         now = time.time()
         done = []
-        for key, w in self._watches.items():
+        # A copy: albums can be added or undone from the chat while a message is being sent.
+        for key, w in list(self._watches.items()):
             album = albums.get(w["album_id"])
             if album is None:
                 done.append(key)  # removed from Lidarr in the meantime
