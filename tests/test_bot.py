@@ -130,3 +130,34 @@ def test_commands_work_in_channels():
     update = Update(1, channel_post=post)
     matched = [h.callback for h in app.handlers[0] if h.check_update(update) not in (None, False)]
     assert matched == [bot.cmd_id]
+
+
+def test_no_results_for_a_long_text_fits_in_a_message(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from magpie.resolver import TrackQuery
+
+    async def nothing(*a, **kw):
+        return None
+
+    async def no_candidates(*a):
+        return []
+
+    async def resolve(text):
+        return TrackQuery(raw=text)
+
+    monkeypatch.setattr(bot.resolver, "resolve", resolve)
+    monkeypatch.setattr(bot.musicbrainz, "find_artist", nothing)
+    monkeypatch.setattr(bot.musicbrainz, "search", no_candidates)
+    monkeypatch.setattr(bot, "_via_deezer", nothing)
+    texts = []
+
+    class Note:
+        async def edit_text(self, text, **kw):
+            texts.append(text)
+
+    update = SimpleNamespace(effective_message=None, effective_user=None,
+                             effective_chat=SimpleNamespace(id=1))
+    asyncio.run(bot._search_and_prompt(update, SimpleNamespace(), Note(), "x" * 4090))
+    assert len(texts) == 1 and len(texts[0]) <= 4096

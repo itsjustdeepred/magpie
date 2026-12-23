@@ -490,9 +490,9 @@ async def _search_and_prompt(update: Update, ctx: ContextTypes.DEFAULT_TYPE,
     log.info("Candidates for %r: %s", query.raw, [c.label() for c in candidates])
     if not candidates:
         if artist_known:
-            await _safe_edit(note, t("no_results_artist_known", artist=query.artist))
+            await _safe_edit(note, t("no_results_artist_known", artist=query.artist[:200]))
         else:
-            await _safe_edit(note, t("no_results", query=query.raw))
+            await _safe_edit(note, t("no_results", query=query.raw[:200]))
         return
 
     await _mark_library(ctx.bot_data["lidarr"], candidates)
