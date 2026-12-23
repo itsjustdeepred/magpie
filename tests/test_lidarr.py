@@ -128,3 +128,20 @@ def test_undo_keeps_new_artist_with_other_monitored_albums():
 
     asyncio.run(make(handler).undo_add(AddResult("added", "A – B", 5, 9, new_artist=True)))
     assert calls == [("DELETE", "/api/v1/album/5")]
+
+
+def test_albums_leaves_out_the_ones_removed_from_lidarr():
+    def handler(req: httpx.Request):
+        if req.url.path == "/api/v1/album":   # what Lidarr answers when an id of the list is gone
+            return httpx.Response(500, json={"message": "Expected query to return 2 rows but returned 1"})
+        if req.url.path == "/api/v1/album/2":
+            return httpx.Response(404)
+        return httpx.Response(200, json={"id": 1})
+
+    assert asyncio.run(make(handler).albums([1, 2])) == [{"id": 1}]
+
+    def down(req: httpx.Request):   # an error of another kind must not look like "removed"
+        return httpx.Response(500 if req.url.path == "/api/v1/album" else 503)
+
+    with pytest.raises(LidarrError, match="503"):
+        asyncio.run(make(down).albums([1, 2]))

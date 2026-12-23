@@ -12,7 +12,9 @@ QUICK_TIMEOUT = 5
 
 
 class LidarrError(Exception):
-    pass
+    def __init__(self, msg: str, status: int | None = None):
+        super().__init__(msg)
+        self.status = status
 
 
 class AddResult(NamedTuple):
@@ -67,7 +69,7 @@ class Lidarr:
         if r.status_code == 401:
             raise LidarrError("401 Unauthorized, check LIDARR_API_KEY")
         if r.status_code >= 400:
-            raise LidarrError(f"{r.status_code} on {path}: {r.text[:300]}")
+            raise LidarrError(f"{r.status_code} on {path}: {r.text[:300]}", r.status_code)
         if not r.content:
             return {}
         try:
@@ -92,9 +94,23 @@ class Lidarr:
                                includeArtist="true", includeAlbum="true")
 
     async def albums(self, album_ids: list[int]) -> list[dict]:
+        """The albums with these ids; those no longer in Lidarr are left out."""
         if not album_ids:
             return []
-        return await self._get("/album", albumIds=album_ids)
+        try:
+            return await self._get("/album", albumIds=album_ids)
+        except LidarrError as e:
+            if e.status != 500:
+                raise
+        # Lidarr refuses the whole list when a single album of it is gone: ask one by one.
+        found = []
+        for album_id in album_ids:
+            try:
+                found.append(await self._get(f"/album/{album_id}"))
+            except LidarrError as e:
+                if e.status != 404:
+                    raise
+        return found
 
     async def album_state(self, rg_mbid: str) -> str | None:
         """'complete', 'missing' (in Lidarr, files missing) or None (not in Lidarr)."""
