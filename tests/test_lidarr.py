@@ -112,8 +112,11 @@ def test_undo_removes_new_artist_but_only_the_album_otherwise():
     lidarr = make(handler)
     asyncio.run(lidarr.undo_add(AddResult("added", "A – B", 5, 9, new_artist=True)))
     asyncio.run(lidarr.undo_add(AddResult("added", "A – C", 6, 9, new_artist=False)))
-    assert [(m, p) for m, p, _ in calls] == [("DELETE", "/api/v1/artist/9"), ("DELETE", "/api/v1/album/6")]
-    assert all(q["deleteFiles"] == "true" for _, _, q in calls)
+    # Files only through the album: deleting the artist's would take its whole folder,
+    # music that was there before included.
+    assert [(m, p, q["deleteFiles"]) for m, p, q in calls] == [
+        ("DELETE", "/api/v1/album/5", "true"), ("DELETE", "/api/v1/artist/9", "false"),
+        ("DELETE", "/api/v1/album/6", "true")]
 
 
 def test_undo_keeps_new_artist_with_other_monitored_albums():

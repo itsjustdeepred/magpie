@@ -203,19 +203,20 @@ class Lidarr:
     async def undo_add(self, result: AddResult) -> None:
         """Take back an album added by mistake. If its artist came in with it,
         the artist goes too, otherwise Lidarr would keep an empty artist around.
-        Files are deleted: anything already downloaded belongs to the mistake."""
+        The album's files are deleted: anything already downloaded belongs to the mistake."""
         others = []
         if result.new_artist and result.artist_id:
             # Another album of the same artist added since (also from the bot)
             # must survive: then only this album goes.
             albums = await self._get("/album", artistId=result.artist_id)
             others = [a for a in albums if a.get("id") != result.album_id and a.get("monitored")]
+        await self._request("DELETE", f"/album/{result.album_id}",
+                            params={"deleteFiles": "true", "addImportListExclusion": "false"})
         if result.new_artist and result.artist_id and not others:
+            # Never with deleteFiles here: Lidarr would delete the artist's whole folder,
+            # with any music that was in it before the bot added the artist.
             await self._request("DELETE", f"/artist/{result.artist_id}",
-                                params={"deleteFiles": "true", "addImportListExclusion": "false"})
-        else:
-            await self._request("DELETE", f"/album/{result.album_id}",
-                                params={"deleteFiles": "true", "addImportListExclusion": "false"})
+                                params={"deleteFiles": "false", "addImportListExclusion": "false"})
 
     async def add_artist_and_search(self, artist_mbid: str) -> tuple[str, str]:
         results = await self._get("/artist/lookup", term=f"lidarr:{artist_mbid}")
